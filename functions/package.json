@@ -1,0 +1,12 @@
+{
+  "name": "functions",
+  "description": "Cloud Function for the Japan trip app's Ask AI feature",
+  "private": true,
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "firebase-functions": "^5.0.0"
+  }
+}

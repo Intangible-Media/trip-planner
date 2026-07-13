@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Japan 2026 🇯🇵</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="css/custom.css" />
+  </head>
+  <body class="bg-white min-h-screen text-slate-900">
+    <!-- One-time setup screen shown until js/firebase-config.js has real values -->
+    <div id="setup-screen" class="hidden max-w-2xl mx-auto p-6">
+      <h1 class="text-2xl font-bold mb-1">🎌 One-time setup needed</h1>
+      <p class="text-slate-500 mb-6">
+        This app uses a free Firebase project so everyone in the group sees the same live itinerary. Do this once, then
+        share these files with the group.
+      </p>
+
+      <ol class="space-y-4 text-sm leading-relaxed">
+        <li class="bg-white border border-slate-200 rounded-xl p-4">
+          <strong>1. Create a free Firebase project</strong><br />
+          Go to <span class="font-mono">console.firebase.google.com</span> → "Add project" → give it any name (e.g.
+          "japan-trip") → finish the wizard (Google Analytics is optional, you can skip it).
+        </li>
+        <li class="bg-white border border-slate-200 rounded-xl p-4">
+          <strong>2. Create a Firestore database</strong><br />
+          In the left sidebar go to <em>Build → Firestore Database</em> → "Create database" → choose "Start in test
+          mode" → pick any region → Enable.
+        </li>
+        <li class="bg-white border border-slate-200 rounded-xl p-4">
+          <strong>3. Register a Web app</strong><br />
+          Project Settings (gear icon) → scroll to "Your apps" → click the <span class="font-mono">&lt;/&gt;</span> web
+          icon → give it a nickname → Register app. Firebase will show you a <span class="font-mono">firebaseConfig</span>
+          object.
+        </li>
+        <li class="bg-white border border-slate-200 rounded-xl p-4">
+          <strong>4. Paste the config</strong><br />
+          Open <span class="font-mono">js/firebase-config.js</span> in this project and replace the placeholder values
+          with the ones Firebase gave you. Save the file and reload this page.
+        </li>
+        <li class="bg-white border border-slate-200 rounded-xl p-4">
+          <strong>5. Set Firestore security rules</strong><br />
+          In Firestore → Rules, replace the contents with the block below and click "Publish". This keeps the trip data
+          open to anyone who has your app files (no accounts needed for your group) but not to the wider internet by
+          accident of default rules expiring.
+          <pre class="bg-slate-900 text-slate-100 text-xs rounded-lg p-3 mt-2 overflow-x-auto">rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /items/{itemId} {
+      allow read, write: if true;
+    }
+    match /people/{personId} {
+      allow read, write: if true;
+    }
+  }
+}</pre>
+        </li>
+        <li class="bg-white border border-slate-200 rounded-xl p-4">
+          <strong>6. Share it with the group</strong><br />
+          Since this is plain HTML/JS with no server, the easiest way for everyone's phones to reach the same page is
+          to host the folder somewhere free (e.g. GitHub Pages, or drag-and-drop onto
+          <span class="font-mono">app.netlify.com/drop</span>) and send the group the URL. Once hosted, everyone reads
+          and writes the same shared Firestore data in real time.
+        </li>
+      </ol>
+    </div>
+
+    <!-- Main app -->
+    <div id="app" class="hidden max-w-7xl mx-auto px-4">
+      <header class="flex items-baseline justify-between py-6 mb-2 border-b border-slate-200">
+        <h1 class="text-xl font-semibold tracking-tight text-slate-900">Japan, 2026</h1>
+        <span id="sync-badge" class="text-xs text-slate-400">connecting…</span>
+      </header>
+
+      <!-- Grid (not flex) so the content column can be centered within the space
+           actually left over between the sidebar and the rail, rather than
+           packed flush-left with empty space stranded on the right. -->
+      <div class="md:grid md:grid-cols-[10rem_minmax(0,1fr)] md:gap-8 xl:grid-cols-[10rem_minmax(0,1fr)_16rem]">
+        <!-- Sidebar navigation (desktop) -->
+        <nav id="sidebar-nav" class="hidden md:flex md:flex-col md:gap-0.5 md:pt-1">
+          <button data-tab="itinerary" class="text-left px-3 py-2 rounded-lg border-l-2 border-transparent text-sm text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition">
+            Itinerary
+          </button>
+          <button data-tab="map" class="text-left px-3 py-2 rounded-lg border-l-2 border-transparent text-sm text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition">
+            Map
+          </button>
+          <button data-tab="payback" class="text-left px-3 py-2 rounded-lg border-l-2 border-transparent text-sm text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition">
+            Payback
+          </button>
+          <button data-tab="planning" class="text-left px-3 py-2 rounded-lg border-l-2 border-transparent text-sm text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition">
+            Planning
+          </button>
+        </nav>
+
+        <div class="w-full min-w-0 max-w-4xl mx-auto pb-28 md:pb-16">
+          <main>
+            <section data-panel="itinerary">
+              <div id="itinerary-wrapper" class="relative pr-7">
+                <div id="itinerary-content"></div>
+                <div id="lodging-bars" class="absolute top-0 right-0 bottom-0 w-5 pointer-events-none"></div>
+              </div>
+            </section>
+
+            <section data-panel="map" class="hidden">
+              <div id="map-canvas" class="w-full h-[65vh] rounded-lg border border-slate-200"></div>
+              <div id="map-empty-hint" class="hidden text-center py-6 text-slate-400 text-sm">
+                No pinned locations yet -- add a location to an item and it'll show up here.
+              </div>
+              <div id="map-missing-hint" class="hidden text-center py-3 text-amber-700 text-xs"></div>
+            </section>
+
+            <section data-panel="payback" class="hidden">
+              <div id="payback-content"></div>
+            </section>
+
+            <section data-panel="planning" class="hidden">
+              <div id="planning-content"></div>
+            </section>
+          </main>
+        </div>
+
+        <!-- Hotel rail (desktop only, wide screens): one real CSS `position: sticky`
+             card per lodging stay, each confined to a spacer matching that stay's
+             date range in js/tabs/itinerary.js's renderHotelRail() -- so consecutive
+             hotels hand off to each other naturally as you scroll, instead of one
+             card just swapping content. Only meaningful on the Itinerary tab. -->
+        <!-- pl-6 (not a margin) so the extra gap stays inside the grid track's
+             own 16rem width instead of pushing the box past it -->
+        <div id="hotel-rail" class="hidden xl:block xl:pl-6"></div>
+      </div>
+
+      <!-- Floating add button + its dropdown menu -->
+      <div id="fab-container" class="fixed bottom-20 md:bottom-6 right-4 z-50 flex flex-col items-end gap-2">
+        <div id="fab-menu" class="hidden flex flex-col gap-2 items-end">
+          <button data-fab-action="person" class="bg-white shadow-md border border-slate-200 rounded-lg px-4 py-2 text-sm text-slate-700 hover:border-slate-400">
+            Add Person
+          </button>
+          <button data-fab-action="idea" class="bg-white shadow-md border border-slate-200 rounded-lg px-4 py-2 text-sm text-slate-700 hover:border-slate-400">
+            Add Planning Idea
+          </button>
+          <button data-fab-action="item" class="bg-white shadow-md border border-slate-200 rounded-lg px-4 py-2 text-sm text-slate-700 hover:border-slate-400">
+            Add Activity
+          </button>
+        </div>
+        <button
+          id="add-btn"
+          class="w-12 h-12 rounded-full bg-slate-900 text-white text-2xl leading-none shadow-md hover:bg-slate-700 transition flex items-center justify-center"
+          aria-label="Add"
+        >
+          +
+        </button>
+      </div>
+
+      <!-- Bottom navigation (mobile only -- sidebar takes over at md+) -->
+      <nav id="bottom-nav" class="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 flex justify-around py-2 z-40">
+        <button data-tab="itinerary" class="flex flex-col items-center text-[11px] font-medium tracking-wide uppercase gap-1 px-4 py-1 rounded-lg text-slate-400 transition">
+          Itinerary
+        </button>
+        <button data-tab="map" class="flex flex-col items-center text-[11px] font-medium tracking-wide uppercase gap-1 px-4 py-1 rounded-lg text-slate-400 transition">
+          Map
+        </button>
+        <button data-tab="payback" class="flex flex-col items-center text-[11px] font-medium tracking-wide uppercase gap-1 px-4 py-1 rounded-lg text-slate-400 transition">
+          Payback
+        </button>
+        <button data-tab="planning" class="flex flex-col items-center text-[11px] font-medium tracking-wide uppercase gap-1 px-4 py-1 rounded-lg text-slate-400 transition">
+          Planning
+        </button>
+      </nav>
+    </div>
+
+    <div id="modal-root"></div>
+
+    <!-- Firebase (compat build keeps this simple: plain <script> tags, no bundler) -->
+    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <!-- ?v= bumped on every meaningful JS change -- plain <script src> tags get
+         cached hard by browsers otherwise, and a normal refresh can keep running
+         stale code (this is exactly what caused the "still auto-scrolling" report
+         after that behavior had already been removed from the source). -->
+    <script src="js/constants.js?v=2"></script>
+    <script src="js/firebase-config.js?v=2"></script>
+    <script src="js/store.js?v=2"></script>
+    <script src="js/geocode.js?v=2"></script>
+    <script src="js/tabs/itinerary.js?v=2"></script>
+    <script src="js/tabs/map.js?v=2"></script>
+    <script src="js/tabs/payback.js?v=2"></script>
+    <script src="js/tabs/planning.js?v=2"></script>
+    <script src="js/modal.js?v=2"></script>
+    <script src="js/app.js?v=2"></script>
+  </body>
+</html>

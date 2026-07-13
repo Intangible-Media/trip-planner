@@ -1,0 +1,59 @@
+// Map panel: pins for every item that has a geocoded location.
+// The Leaflet instance is created once and kept alive across tab switches so
+// pan/zoom state isn't lost -- only the markers get redrawn.
+
+let leafletMap = null;
+let markerLayer = null;
+
+function ensureMapInitialized() {
+  if (leafletMap) return;
+  leafletMap = L.map("map-canvas", { zoomControl: true }).setView([35.6762, 139.6503], 6);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: "&copy; OpenStreetMap contributors",
+  }).addTo(leafletMap);
+  markerLayer = L.layerGroup().addTo(leafletMap);
+}
+
+function renderMap() {
+  ensureMapInitialized();
+  markerLayer.clearLayers();
+
+  // Planning ideas aren't confirmed locations for this trip yet.
+  const committedItems = state.items.filter((i) => !i.inPlanning);
+
+  const withCoords = committedItems.filter((i) => typeof i.lat === "number" && typeof i.lng === "number");
+  const bounds = [];
+
+  withCoords.forEach((item) => {
+    const cat = CATEGORIES[item.category] || CATEGORIES.other;
+    const marker = L.marker([item.lat, item.lng]).addTo(markerLayer);
+    const dateLabel = item.date ? formatDate(item.date) : "Unscheduled";
+    marker.bindPopup(
+      `<strong>${cat.emoji} ${esc(item.name)}</strong><br>${esc(dateLabel)}<br>${money(item.cost)}`
+    );
+    bounds.push([item.lat, item.lng]);
+  });
+
+  if (bounds.length) {
+    leafletMap.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 });
+  }
+
+  const emptyEl = document.getElementById("map-empty-hint");
+  const missingCount = committedItems.filter((i) => i.location && typeof i.lat !== "number").length;
+  const missingEl = document.getElementById("map-missing-hint");
+  if (emptyEl) emptyEl.classList.toggle("hidden", committedItems.length === 0 || withCoords.length > 0);
+  if (missingEl) {
+    missingEl.classList.toggle("hidden", missingCount === 0);
+    missingEl.textContent = `${missingCount} location${missingCount === 1 ? "" : "s"} couldn't be found on the map -- try a more specific name/address.`;
+  }
+}
+
+// Called whenever the user switches to the Map tab -- Leaflet can't measure a
+// hidden (display:none) container, so it needs a nudge once it's visible.
+function showMapTab() {
+  renderMap();
+  setTimeout(() => {
+    if (leafletMap) leafletMap.invalidateSize();
+  }, 0);
+}
